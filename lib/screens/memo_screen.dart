@@ -32,6 +32,7 @@ class _MemoScreenState extends State<MemoScreen> with WidgetsBindingObserver {
 
   bool _isDisposed = false;
   bool _isSheetOpen = false;
+  String? _undoText;
 
   @override
   void initState() {
@@ -50,6 +51,7 @@ class _MemoScreenState extends State<MemoScreen> with WidgetsBindingObserver {
         if (_controller.text.isNotEmpty) {
           _controller.clear();
         }
+        _undoText = null;
         _focusNode.unfocus();
       } catch (e) {
         debugPrint('MemoScreen detached cleanup error: $e');
@@ -66,39 +68,52 @@ class _MemoScreenState extends State<MemoScreen> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  /// 全消去 + Undo付きスナックバー
+  /// 全消去（直前のテキストを一時保持し、ボタンを「元に戻す」へ切替）
   void _clear() {
     if (!mounted || _isDisposed) return;
     final backup = _controller.text;
     if (backup.isEmpty) return;
 
+    ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+    setState(() {
+      _undoText = backup;
+    });
     _controller.clear();
     if (_focusNode.canRequestFocus) {
       _focusNode.requestFocus();
     }
+  }
 
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
+  /// 全消去の取り消し（一時保持したテキストを復元し、ボタンを「全消去」へ戻す）
+  void _undo() {
+    if (!mounted || _isDisposed) return;
+    final backup = _undoText;
+    if (backup == null) return;
 
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: const Text(AppConstants.clearedMessage),
-          duration: const Duration(seconds: 4),
-          action: SnackBarAction(
-            label: AppConstants.undoLabel,
-            onPressed: () {
-              // SnackBar 表示中に画面が破棄された場合のコントローラ破棄後アクセスを防止
-              if (!mounted || _isDisposed) return;
-              _controller.value = TextEditingValue(
-                text: backup,
-                selection: TextSelection.collapsed(offset: backup.length),
-              );
-            },
-          ),
-        ),
-      );
+    setState(() {
+      _undoText = null;
+    });
+    _controller.value = TextEditingValue(
+      text: backup,
+      selection: TextSelection.collapsed(offset: backup.length),
+    );
+    if (_focusNode.canRequestFocus) {
+      _focusNode.requestFocus();
+    }
+  }
+
+  /// 「元に戻す」表示中に1文字以上新しく入力されたら復元用テキストを破棄して「全消去」へ戻す
+  void _onTextChanged(String text) {
+    if (_undoText != null && text.isNotEmpty) {
+      setState(() {
+        _undoText = null;
+      });
+    }
+  }
+
+  /// ソフトキーボードを閉じる
+  void _dismissKeyboard() {
+    FocusManager.instance.primaryFocus?.unfocus();
   }
 
   /// 全文コピー
@@ -216,145 +231,176 @@ class _MemoScreenState extends State<MemoScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final isKeyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
 
-    return Scaffold(
-      resizeToAvoidBottomInset: true, // キーボード表示時にレイアウトを縮める
-      appBar: AppBar(
-        title: const Text(
-          AppConstants.appTitle,
-          overflow: TextOverflow.ellipsis,
-        ),
-        actions: [
-          // 控えめな広告削除の導線
-          ListenableBuilder(
-            listenable: widget.purchaseService,
-            builder: (context, _) => TextButton(
-              onPressed: _showRemoveAdsSheet,
-              child: Text(
-                widget.purchaseService.adsRemoved ? '広告削除済み' : '広告削除',
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: _dismissKeyboard,
+      child: Scaffold(
+        resizeToAvoidBottomInset: true, // キーボード表示時にレイアウトを縮める
+        appBar: AppBar(
+          title: const Text(
+            AppConstants.appTitle,
+            overflow: TextOverflow.ellipsis,
+          ),
+          actions: [
+            // 控えめな広告削除の導線
+            ListenableBuilder(
+              listenable: widget.purchaseService,
+              builder: (context, _) => TextButton(
+                onPressed: _showRemoveAdsSheet,
+                child: Text(
+                  widget.purchaseService.adsRemoved ? '広告削除済み' : '広告削除',
+                ),
               ),
             ),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final maxHeight = constraints.maxHeight;
-            final maxWidth = constraints.maxWidth;
-            if (!maxWidth.isFinite ||
-                !maxHeight.isFinite ||
-                maxWidth <= 0 ||
-                maxHeight <= 0) {
-              return const SizedBox.shrink();
-            }
+          ],
+        ),
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final maxHeight = constraints.maxHeight;
+              final maxWidth = constraints.maxWidth;
+              if (!maxWidth.isFinite ||
+                  !maxHeight.isFinite ||
+                  maxWidth <= 0 ||
+                  maxHeight <= 0) {
+                return const SizedBox.shrink();
+              }
 
-            // 極端なアスペクト比（折りたたみカバー画面・横向き+キーボード等）でも
-            // オーバーフローや TextField 高さ0例外を防ぎつつ、通常時は画面いっぱいに広げる
-            final effectiveHeight = math.max(maxHeight, _minBodyHeight);
-            final needsOuterScroll = maxHeight < _minBodyHeight;
+              // 極端なアスペクト比（折りたたみカバー画面・横向き+キーボード等）でも
+              // オーバーフローや TextField 高さ0例外を防ぎつつ、通常時は画面いっぱいに広げる
+              final effectiveHeight = math.max(maxHeight, _minBodyHeight);
+              final needsOuterScroll = maxHeight < _minBodyHeight;
 
-            return SingleChildScrollView(
-              physics: needsOuterScroll
-                  ? const ClampingScrollPhysics()
-                  : const NeverScrollableScrollPhysics(),
-              child: SizedBox(
-                width: maxWidth,
-                height: effectiveHeight,
-                child: Column(
-                  children: [
-                    // 上部バナー（非表示時は高さ0）
-                    BannerAdWidget(
-                      purchaseService: widget.purchaseService,
-                      adsInitialization: widget.adsInitialization,
-                    ),
-
-                    // 審査対策: 意図された仕様の明示（ラベル）
-                    Container(
-                      width: double.infinity,
-                      color: scheme.surfaceContainerHighest,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 6,
+              return SingleChildScrollView(
+                physics: needsOuterScroll
+                    ? const ClampingScrollPhysics()
+                    : const NeverScrollableScrollPhysics(),
+                child: SizedBox(
+                  width: maxWidth,
+                  height: effectiveHeight,
+                  child: Column(
+                    children: [
+                      // 上部バナー（標準サイズ: 320x50dp、非表示時は高さ0）
+                      BannerAdWidget(
+                        purchaseService: widget.purchaseService,
+                        adsInitialization: widget.adsInitialization,
                       ),
-                      child: Text(
-                        AppConstants.noticeText,
-                        style: Theme.of(context).textTheme.bodySmall,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
 
-                    // エディタ（残り領域いっぱい。長文はスクロール）
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: TextField(
-                          controller: _controller,
-                          focusNode: _focusNode,
-                          autofocus: true, // 起動即入力
-                          expands: true,
-                          maxLines: null,
-                          minLines: null,
-                          keyboardType: TextInputType.multiline,
-                          textAlignVertical: TextAlignVertical.top,
-                          decoration: const InputDecoration(
-                            border: InputBorder.none,
-                            hintText: AppConstants.noticeText, // プレースホルダーにも明記
+                      // 審査対策: 意図された仕様の明示（ラベル）
+                      Container(
+                        width: double.infinity,
+                        color: scheme.surfaceContainerHighest,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 6,
+                        ),
+                        child: Text(
+                          AppConstants.noticeText,
+                          style: Theme.of(context).textTheme.bodySmall,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+
+                      // エディタ（残り領域いっぱい。長文はスクロール）
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: TextField(
+                            controller: _controller,
+                            focusNode: _focusNode,
+                            autofocus: true, // 起動即入力
+                            expands: true,
+                            maxLines: null,
+                            minLines: null,
+                            keyboardType: TextInputType.multiline,
+                            textAlignVertical: TextAlignVertical.top,
+                            onChanged: _onTextChanged,
+                            decoration: const InputDecoration(
+                              border: InputBorder.none,
+                              hintText: AppConstants.noticeText, // プレースホルダーにも明記
+                            ),
                           ),
                         ),
                       ),
-                    ),
 
-                    // 下部バー: 文字数 / 全消去 / コピー（極狭画面・大フォントでも折り返しでオーバーフロー防止）
-                    ValueListenableBuilder<TextEditingValue>(
-                      valueListenable: _controller,
-                      builder: (context, value, _) {
-                        final isEmpty = value.text.isEmpty;
-                        // 絵文字等も1文字として数える
-                        final count = value.text.characters.length;
-                        return Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
-                          child: SizedBox(
-                            width: double.infinity,
-                            child: Wrap(
-                              alignment: WrapAlignment.spaceBetween,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              spacing: 8,
-                              runSpacing: 4,
-                              children: [
-                                Text(
-                                  '$count文字',
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                                Wrap(
-                                  spacing: 4,
-                                  runSpacing: 4,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    TextButton.icon(
-                                      onPressed: isEmpty ? null : _clear,
-                                      icon: const Icon(Icons.delete_outline),
-                                      label: const Text(AppConstants.clearLabel),
-                                    ),
-                                    FilledButton.tonalIcon(
-                                      onPressed: isEmpty ? null : _copy,
-                                      icon: const Icon(Icons.copy),
-                                      label: const Text(AppConstants.copyLabel),
-                                    ),
-                                  ],
-                                ),
-                              ],
+                      // 下部バー: 文字数 / 全消去(または元に戻す) / コピー（極狭画面・大フォントでも折り返しでオーバーフロー防止）
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _controller,
+                        builder: (context, value, _) {
+                          final isEmpty = value.text.isEmpty;
+                          final canUndo = _undoText != null;
+                          // 絵文字等も1文字として数える
+                          final count = value.text.characters.length;
+                          return Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+                            child: SizedBox(
+                              width: double.infinity,
+                              child: Wrap(
+                                alignment: WrapAlignment.spaceBetween,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 8,
+                                runSpacing: 4,
+                                children: [
+                                  Text(
+                                    '$count文字',
+                                    style:
+                                        Theme.of(context).textTheme.bodySmall,
+                                  ),
+                                  Wrap(
+                                    spacing: 4,
+                                    runSpacing: 4,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      if (canUndo)
+                                        TextButton.icon(
+                                          onPressed: _undo,
+                                          icon: const Icon(Icons.undo),
+                                          label: const Text(
+                                            AppConstants.undoLabel,
+                                          ),
+                                        )
+                                      else
+                                        TextButton.icon(
+                                          onPressed: isEmpty ? null : _clear,
+                                          icon:
+                                              const Icon(Icons.delete_outline),
+                                          label: const Text(
+                                            AppConstants.clearLabel,
+                                          ),
+                                        ),
+                                      FilledButton.tonalIcon(
+                                        onPressed: isEmpty ? null : _copy,
+                                        icon: const Icon(Icons.copy),
+                                        label:
+                                            const Text(AppConstants.copyLabel),
+                                      ),
+                                      if (isKeyboardVisible)
+                                        IconButton(
+                                          onPressed: _dismissKeyboard,
+                                          tooltip:
+                                              AppConstants.hideKeyboardTooltip,
+                                          icon: const Icon(
+                                            Icons.keyboard_hide_outlined,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                        );
-                      },
-                    ),
-                  ],
+                          );
+                        },
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );

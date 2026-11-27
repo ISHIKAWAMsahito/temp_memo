@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 import 'constants/app_constants.dart';
@@ -67,6 +68,13 @@ class TempMemoApp extends StatelessWidget {
       // TransactionTooLargeException）が競合しないよう restorationScopeId は設定しない
       title: AppConstants.appTitle,
       debugShowCheckedModeBanner: false,
+      locale: const Locale('ja', 'JP'),
+      supportedLocales: const [Locale('ja', 'JP')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
       themeMode: ThemeMode.system, // 端末設定に追従
       theme: ThemeData(
         useMaterial3: true,

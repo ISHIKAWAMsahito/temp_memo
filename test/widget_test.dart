@@ -4,9 +4,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:temp_memo/constants/app_constants.dart';
 import 'package:temp_memo/main.dart';
 import 'package:temp_memo/services/purchase_service.dart';
+import 'package:temp_memo/widgets/banner_ad_widget.dart';
 
 void main() {
-  testWidgets('TempMemoApp smoke test', (WidgetTester tester) async {
+  testWidgets('TempMemoApp smoke test and Japanese localization', (
+    WidgetTester tester,
+  ) async {
     final purchaseService = StubPurchaseService();
     addTearDown(purchaseService.dispose);
 
@@ -19,6 +22,42 @@ void main() {
 
     expect(find.text(AppConstants.appTitle), findsOneWidget);
     expect(find.text('0文字'), findsOneWidget);
+
+    // 日本語ローカライズが適用されていること（テキスト選択メニュー等の表記）
+    final textFieldContext = tester.element(find.byType(TextField));
+    final localizations = MaterialLocalizations.of(textFieldContext);
+    expect(localizations.copyButtonLabel, 'コピー');
+    expect(localizations.pasteButtonLabel, '貼り付け');
+    expect(localizations.cutButtonLabel, '切り取り');
+    expect(localizations.selectAllButtonLabel, 'すべてを選択');
+
+    // バナー広告は画面最下部ではなく、SafeArea 内の最上部に配置されていること
+    final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(scaffold.bottomNavigationBar, isNull);
+    expect(scaffold.body, isA<SafeArea>());
+
+    final bodySafeAreaFinder = find.byWidget(scaffold.body!);
+    final bannerFinder = find.descendant(
+      of: bodySafeAreaFinder,
+      matching: find.byType(BannerAdWidget),
+    );
+    expect(bannerFinder, findsOneWidget);
+
+    final bodyColumn = tester.widget<Column>(
+      find.ancestor(of: bannerFinder, matching: find.byType(Column)).first,
+    );
+    expect(bodyColumn.children.first, isA<BannerAdWidget>());
+
+    final safeAreaTop = tester.getTopLeft(bodySafeAreaFinder).dy;
+    final bannerRect = tester.getRect(bannerFinder);
+    final textFieldRect = tester.getRect(find.byType(TextField));
+    final actionBarRect = tester.getRect(find.text('0文字'));
+
+    // 余計な上部余白がなく、未表示時は高さ0でメモ入力欄や操作バーより上にあること
+    expect(bannerRect.top, safeAreaTop);
+    expect(bannerRect.height, 0);
+    expect(bannerRect.bottom, lessThanOrEqualTo(textFieldRect.top));
+    expect(bannerRect.bottom, lessThanOrEqualTo(actionBarRect.top));
 
     await tester.enterText(find.byType(TextField), 'テスト');
     await tester.pump();
@@ -78,14 +117,45 @@ void main() {
     await tester.pump();
     expect(find.text('5文字'), findsOneWidget);
 
-    // 全消去 → Undo（SnackBar の表示アニメーション完了を待ってからタップ）
+    // 全消去 → ボタンが「元に戻す」へ切り替わる → 元に戻すで復元＆「全消去」へ戻る
     await tester.tap(find.text(AppConstants.clearLabel));
-    await tester.pumpAndSettle();
+    await tester.pump();
     expect(find.text('0文字'), findsOneWidget);
+    expect(find.text(AppConstants.undoLabel), findsOneWidget);
+    expect(find.text(AppConstants.clearLabel), findsNothing);
 
     await tester.tap(find.text(AppConstants.undoLabel));
-    await tester.pumpAndSettle();
+    await tester.pump();
     expect(find.text('5文字'), findsOneWidget);
+    expect(find.text(AppConstants.clearLabel), findsOneWidget);
+    expect(find.text(AppConstants.undoLabel), findsNothing);
+
+    // 全消去後に1文字以上新しく入力すると「元に戻す」を破棄して即「全消去」へ戻り、再度全消去・復元できること
+    await tester.tap(find.text(AppConstants.clearLabel));
+    await tester.pump();
+    expect(find.text(AppConstants.undoLabel), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'あ');
+    await tester.pump();
+    expect(find.text('1文字'), findsOneWidget);
+    expect(find.text(AppConstants.clearLabel), findsOneWidget);
+    expect(find.text(AppConstants.undoLabel), findsNothing);
+
+    // 新しい入力を再度全消去して元に戻すと、古いテキストではなく新しいテキストが復元されること
+    await tester.tap(find.text(AppConstants.clearLabel));
+    await tester.pump();
+    expect(find.text(AppConstants.undoLabel), findsOneWidget);
+
+    await tester.tap(find.text(AppConstants.undoLabel));
+    await tester.pump();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller?.text,
+      'あ',
+    );
+
+    // 再度入力してライフサイクル検証
+    await tester.enterText(find.byType(TextField), 'こんにちは');
+    await tester.pump();
 
     // inactive / hidden / paused の遷移ではメモを維持
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -132,6 +202,66 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text(AppConstants.removeAdsTitle), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Dismisses keyboard via tap outside and keyboard-hide button when keyboard is visible',
+      (WidgetTester tester) async {
+    final purchaseService = StubPurchaseService();
+    addTearDown(purchaseService.dispose);
+    addTearDown(tester.view.resetViewInsets);
+
+    await tester.pumpWidget(
+      TempMemoApp(
+        purchaseService: purchaseService,
+        adsInitialization: Future<bool>.value(false),
+      ),
+    );
+    await tester.pump();
+
+    final focusNode =
+        tester.widget<TextField>(find.byType(TextField)).focusNode!;
+    // 起動直後は autofocus で入力状態
+    expect(focusNode.hasFocus, isTrue);
+
+    // キーボード非表示時は閉じるアイコンボタンが表示されないこと
+    expect(find.byIcon(Icons.keyboard_hide_outlined), findsNothing);
+
+    // 入力欄以外（AppBar 領域や下部文字数ラベル）タップでフォーカスが外れること
+    await tester.tap(find.text(AppConstants.appTitle));
+    await tester.pump();
+    expect(focusNode.hasFocus, isFalse);
+
+    // 再度入力欄をタップしてフォーカスを当て、キーボード表示中をシミュレート
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    expect(focusNode.hasFocus, isTrue);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pump();
+
+    // キーボード表示中のみアイコンボタンが表示され、タップでキーボードを閉じられること
+    final hideButton = find.byIcon(Icons.keyboard_hide_outlined);
+    expect(hideButton, findsOneWidget);
+
+    await tester.tap(hideButton);
+    await tester.pump();
+    expect(focusNode.hasFocus, isFalse);
+
+    // 下部バーの文字数領域タップでも閉じられること
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    expect(focusNode.hasFocus, isTrue);
+
+    await tester.tap(find.text('0文字'));
+    await tester.pump();
+    expect(focusNode.hasFocus, isFalse);
+
+    // キーボードが閉じたらアイコンボタンも非表示に戻ること
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pump();
+    expect(find.byIcon(Icons.keyboard_hide_outlined), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

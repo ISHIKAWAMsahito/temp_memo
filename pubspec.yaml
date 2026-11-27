@@ -9,6 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   google_mobile_ads: ^9.2.0
   in_app_purchase: ^3.2.0
 
