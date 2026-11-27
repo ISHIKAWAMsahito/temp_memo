@@ -1,0 +1,19 @@
+<!-- android/app/src/main/AndroidManifest.xml の <application> 内に追記 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- INTERNET は広告配信に必要（通常はデフォルトで含まれる） -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+
+    <application
+        android:label="一時メモ"
+        android:name="${applicationName}"
+        android:icon="@mipmap/ic_launcher">
+
+        <!-- ★ AdMob アプリID（必須。未記載だと起動時にクラッシュ）-->
+        <!-- 下記はGoogle公式のテスト用アプリID。本番では自分のIDに差し替え -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-3940256099942544~3347511713"/>
+
+        <!-- activity 等は flutter create 生成のまま -->
+    </application>
+</manifest>
