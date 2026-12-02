@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../constants/app_constants.dart';
 import '../services/purchase_service.dart';
+import '../services/settings_service.dart';
 import '../widgets/banner_ad_widget.dart';
 
 /// 1画面完結のメモ画面。
@@ -14,10 +16,12 @@ class MemoScreen extends StatefulWidget {
   const MemoScreen({
     super.key,
     required this.purchaseService,
+    required this.settingsService,
     this.adsInitialization,
   });
 
   final PurchaseService purchaseService;
+  final SettingsService settingsService;
   final Future<bool>? adsInitialization;
 
   @override
@@ -32,6 +36,7 @@ class _MemoScreenState extends State<MemoScreen> with WidgetsBindingObserver {
 
   bool _isDisposed = false;
   bool _isSheetOpen = false;
+  bool _isClearDialogOpen = false;
   String? _undoText;
 
   @override
@@ -66,6 +71,43 @@ class _MemoScreenState extends State<MemoScreen> with WidgetsBindingObserver {
     _focusNode.dispose();
     _controller.dispose();
     super.dispose();
+  }
+
+  /// 全消去の確認ダイアログを表示し、承認された場合のみ消去する
+  Future<void> _confirmAndClear() async {
+    if (!mounted || _isDisposed || _isClearDialogOpen) return;
+    if (_controller.text.isEmpty) return;
+    _isClearDialogOpen = true;
+
+    bool? confirmed;
+    try {
+      confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          scrollable: true,
+          title: const Text(AppConstants.clearConfirmTitle),
+          content: const Text(AppConstants.clearConfirmMessage),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text(AppConstants.cancelLabel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text(AppConstants.confirmClearLabel),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      debugPrint('showDialog clear confirm error: $e');
+    } finally {
+      _isClearDialogOpen = false;
+    }
+
+    if (confirmed == true && mounted && !_isDisposed) {
+      _clear();
+    }
   }
 
   /// 全消去（直前のテキストを一時保持し、ボタンを「元に戻す」へ切替）
@@ -237,13 +279,40 @@ class _MemoScreenState extends State<MemoScreen> with WidgetsBindingObserver {
       behavior: HitTestBehavior.translucent,
       onTap: _dismissKeyboard,
       child: Scaffold(
+        backgroundColor: scheme.surfaceContainerLow,
         resizeToAvoidBottomInset: true, // キーボード表示時にレイアウトを縮める
         appBar: AppBar(
+          backgroundColor: scheme.surfaceContainerLow,
+          surfaceTintColor: Colors.transparent,
           title: const Text(
             AppConstants.appTitle,
             overflow: TextOverflow.ellipsis,
           ),
           actions: [
+            // 文字サイズ変更メニュー（標準 / 大 / 特大）
+            ListenableBuilder(
+              listenable: widget.settingsService,
+              builder: (context, _) {
+                final currentSize = widget.settingsService.fontSize;
+                return PopupMenuButton<MemoFontSize>(
+                  tooltip: AppConstants.fontSizeTooltip,
+                  icon: const Icon(Icons.format_size),
+                  initialValue: currentSize,
+                  onSelected: (size) {
+                    unawaited(widget.settingsService.setFontSize(size));
+                  },
+                  itemBuilder: (context) => MemoFontSize.values
+                      .map(
+                        (size) => CheckedPopupMenuItem<MemoFontSize>(
+                          value: size,
+                          checked: size == currentSize,
+                          child: Text(size.label),
+                        ),
+                      )
+                      .toList(),
+                );
+              },
+            ),
             // 控えめな広告削除の導線
             ListenableBuilder(
               listenable: widget.purchaseService,
@@ -307,20 +376,57 @@ class _MemoScreenState extends State<MemoScreen> with WidgetsBindingObserver {
                       // エディタ（残り領域いっぱい。長文はスクロール）
                       Expanded(
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: TextField(
-                            controller: _controller,
-                            focusNode: _focusNode,
-                            autofocus: true, // 起動即入力
-                            expands: true,
-                            maxLines: null,
-                            minLines: null,
-                            keyboardType: TextInputType.multiline,
-                            textAlignVertical: TextAlignVertical.top,
-                            onChanged: _onTextChanged,
-                            decoration: const InputDecoration(
-                              border: InputBorder.none,
-                              hintText: AppConstants.noticeText, // プレースホルダーにも明記
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: scheme.surfaceContainerLowest,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: scheme.outlineVariant,
+                                width: 1,
+                              ),
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(11),
+                              child: ListenableBuilder(
+                                listenable: widget.settingsService,
+                                builder: (context, _) {
+                                  final selectedSize =
+                                      widget.settingsService.fontSize;
+                                  final baseStyle =
+                                      Theme.of(context).textTheme.bodyLarge;
+                                  final editorStyle = (baseStyle ??
+                                          const TextStyle())
+                                      .copyWith(
+                                        fontSize: selectedSize.fontSize,
+                                        height: selectedSize.lineHeight,
+                                      );
+                                  return TextField(
+                                    controller: _controller,
+                                    focusNode: _focusNode,
+                                    autofocus: true, // 起動即入力
+                                    expands: true,
+                                    maxLines: null,
+                                    minLines: null,
+                                    keyboardType: TextInputType.multiline,
+                                    textAlignVertical: TextAlignVertical.top,
+                                    style: editorStyle,
+                                    onChanged: _onTextChanged,
+                                    decoration: InputDecoration(
+                                      border: InputBorder.none,
+                                      contentPadding: const EdgeInsets.all(16),
+                                      hintText:
+                                          AppConstants.noticeText, // プレースホルダーにも明記
+                                      hintStyle: editorStyle.copyWith(
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
                             ),
                           ),
                         ),
@@ -365,7 +471,8 @@ class _MemoScreenState extends State<MemoScreen> with WidgetsBindingObserver {
                                         )
                                       else
                                         TextButton.icon(
-                                          onPressed: isEmpty ? null : _clear,
+                                          onPressed:
+                                              isEmpty ? null : _confirmAndClear,
                                           icon:
                                               const Icon(Icons.delete_outline),
                                           label: const Text(

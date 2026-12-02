@@ -38,5 +38,10 @@ class AppConstants {
   static const String clearedMessage = 'メモを消去しました';
   static const String undoLabel = '元に戻す';
   static const String hideKeyboardTooltip = 'キーボードを閉じる';
+  static const String fontSizeTooltip = '文字サイズ';
+  static const String clearConfirmTitle = 'メモを全消去';
+  static const String clearConfirmMessage = '入力中のメモをすべて消去しますか？';
+  static const String cancelLabel = 'キャンセル';
+  static const String confirmClearLabel = '消去する';
   static const String removeAdsTitle = '広告を削除';
 }

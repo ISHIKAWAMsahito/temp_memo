@@ -1,7 +1,7 @@
 name: temp_memo
 description: 保存しない1画面メモ「一時メモ」
 publish_to: 'none'
-version: 1.0.0+4
+version: 1.0.0+6
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -13,6 +13,7 @@ dependencies:
     sdk: flutter
   google_mobile_ads: ^9.2.0
   in_app_purchase: ^3.2.0
+  shared_preferences: ^2.3.0
 
 dev_dependencies:
   flutter_test:

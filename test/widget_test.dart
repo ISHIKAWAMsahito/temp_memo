@@ -1,21 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:temp_memo/constants/app_constants.dart';
 import 'package:temp_memo/main.dart';
 import 'package:temp_memo/services/purchase_service.dart';
+import 'package:temp_memo/services/settings_service.dart';
 import 'package:temp_memo/widgets/banner_ad_widget.dart';
 
 void main() {
-  testWidgets('TempMemoApp smoke test and Japanese localization', (
+  testWidgets('TempMemoApp smoke test, colors, and Japanese localization', (
     WidgetTester tester,
   ) async {
     final purchaseService = StubPurchaseService();
+    final settingsService = InMemorySettingsService();
     addTearDown(purchaseService.dispose);
+    addTearDown(settingsService.dispose);
 
     await tester.pumpWidget(
       TempMemoApp(
         purchaseService: purchaseService,
+        settingsService: settingsService,
         adsInitialization: Future<bool>.value(false),
       ),
     );
@@ -31,8 +36,25 @@ void main() {
     expect(localizations.cutButtonLabel, '切り取り');
     expect(localizations.selectAllButtonLabel, 'すべてを選択');
 
-    // バナー広告は画面最下部ではなく、SafeArea 内の最上部に配置されていること
+    // ColorScheme による背景差別化（Scaffold 背景とメモ入力枠）が設定されていること
+    final scheme = Theme.of(textFieldContext).colorScheme;
     final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(scaffold.backgroundColor, scheme.surfaceContainerLow);
+
+    final editorBoxFinder = find.ancestor(
+      of: find.byType(TextField),
+      matching: find.byType(DecoratedBox),
+    );
+    final editorBox = tester.widget<DecoratedBox>(editorBoxFinder.first);
+    final decoration = editorBox.decoration as BoxDecoration;
+    expect(decoration.color, scheme.surfaceContainerLowest);
+    expect(decoration.borderRadius, BorderRadius.circular(12));
+    expect(
+      decoration.border,
+      Border.all(color: scheme.outlineVariant, width: 1),
+    );
+
+    // バナー広告は画面最下部ではなく、SafeArea 内の最上部に配置されていること
     expect(scaffold.bottomNavigationBar, isNull);
     expect(scaffold.body, isA<SafeArea>());
 
@@ -69,7 +91,11 @@ void main() {
     WidgetTester tester,
   ) async {
     final purchaseService = StubPurchaseService();
+    final settingsService = InMemorySettingsService(
+      initialFontSize: MemoFontSize.extraLarge,
+    );
     addTearDown(purchaseService.dispose);
+    addTearDown(settingsService.dispose);
 
     // 極狭・極低画面（Galaxy Z Flip カバー画面や横向き+キーボード想定）
     const sizes = <Size>[
@@ -86,6 +112,7 @@ void main() {
       await tester.pumpWidget(
         TempMemoApp(
           purchaseService: purchaseService,
+          settingsService: settingsService,
           adsInitialization: Future<bool>.value(false),
         ),
       );
@@ -100,15 +127,18 @@ void main() {
     });
   });
 
-  testWidgets('Handles clear + undo and lifecycle transitions safely', (
-    WidgetTester tester,
-  ) async {
+  testWidgets(
+      'Handles clear confirmation dialog, undo, and lifecycle transitions safely',
+      (WidgetTester tester) async {
     final purchaseService = StubPurchaseService();
+    final settingsService = InMemorySettingsService();
     addTearDown(purchaseService.dispose);
+    addTearDown(settingsService.dispose);
 
     await tester.pumpWidget(
       TempMemoApp(
         purchaseService: purchaseService,
+        settingsService: settingsService,
         adsInitialization: Future<bool>.value(false),
       ),
     );
@@ -117,13 +147,34 @@ void main() {
     await tester.pump();
     expect(find.text('5文字'), findsOneWidget);
 
-    // 全消去 → ボタンが「元に戻す」へ切り替わる → 元に戻すで復元＆「全消去」へ戻る
+    // 全消去タップ → 確認ダイアログ表示 → キャンセルで消去されないこと
     await tester.tap(find.text(AppConstants.clearLabel));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text(AppConstants.clearConfirmTitle), findsOneWidget);
+    expect(find.text(AppConstants.clearConfirmMessage), findsOneWidget);
+
+    await tester.tap(find.text(AppConstants.cancelLabel));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('5文字'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller?.text,
+      'こんにちは',
+    );
+    expect(find.text(AppConstants.clearLabel), findsOneWidget);
+    expect(find.text(AppConstants.undoLabel), findsNothing);
+
+    // 全消去タップ → 「消去する」タップで消去され、「元に戻す」へ切り替わること
+    await tester.tap(find.text(AppConstants.clearLabel));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(AppConstants.confirmClearLabel));
+    await tester.pumpAndSettle();
     expect(find.text('0文字'), findsOneWidget);
     expect(find.text(AppConstants.undoLabel), findsOneWidget);
     expect(find.text(AppConstants.clearLabel), findsNothing);
 
+    // 「元に戻す」で復元＆「全消去」へ戻ること
     await tester.tap(find.text(AppConstants.undoLabel));
     await tester.pump();
     expect(find.text('5文字'), findsOneWidget);
@@ -132,7 +183,9 @@ void main() {
 
     // 全消去後に1文字以上新しく入力すると「元に戻す」を破棄して即「全消去」へ戻り、再度全消去・復元できること
     await tester.tap(find.text(AppConstants.clearLabel));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(AppConstants.confirmClearLabel));
+    await tester.pumpAndSettle();
     expect(find.text(AppConstants.undoLabel), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), 'あ');
@@ -143,7 +196,9 @@ void main() {
 
     // 新しい入力を再度全消去して元に戻すと、古いテキストではなく新しいテキストが復元されること
     await tester.tap(find.text(AppConstants.clearLabel));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(AppConstants.confirmClearLabel));
+    await tester.pumpAndSettle();
     expect(find.text(AppConstants.undoLabel), findsOneWidget);
 
     await tester.tap(find.text(AppConstants.undoLabel));
@@ -176,10 +231,133 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+      'Changes font size via AppBar menu and persists setting across restarts',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+
+    final purchaseService1 = StubPurchaseService();
+    final settingsService1 = SharedPreferencesSettingsService();
+    addTearDown(purchaseService1.dispose);
+    addTearDown(settingsService1.dispose);
+    await settingsService1.initialize();
+
+    await tester.pumpWidget(
+      TempMemoApp(
+        purchaseService: purchaseService1,
+        settingsService: settingsService1,
+        adsInitialization: Future<bool>.value(false),
+      ),
+    );
+    await tester.pump();
+
+    // 初期値は「標準」(16.0)
+    var textField = tester.widget<TextField>(find.byType(TextField));
+    expect(textField.style?.fontSize, MemoFontSize.standard.fontSize);
+    expect(
+      textField.decoration?.hintStyle?.fontSize,
+      MemoFontSize.standard.fontSize,
+    );
+
+    // AppBar の文字サイズメニューから「大」(20.0) を選択
+    await tester.tap(find.byIcon(Icons.format_size));
+    await tester.pumpAndSettle();
+
+    final standardItem = tester.widget<CheckedPopupMenuItem<MemoFontSize>>(
+      find.ancestor(
+        of: find.text(MemoFontSize.standard.label),
+        matching: find.byType(CheckedPopupMenuItem<MemoFontSize>),
+      ),
+    );
+    expect(standardItem.checked, isTrue);
+
+    await tester.tap(
+      find.widgetWithText(
+        CheckedPopupMenuItem<MemoFontSize>,
+        MemoFontSize.large.label,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    textField = tester.widget<TextField>(find.byType(TextField));
+    expect(textField.style?.fontSize, MemoFontSize.large.fontSize);
+    expect(
+      textField.decoration?.hintStyle?.fontSize,
+      MemoFontSize.large.fontSize,
+    );
+
+    // 続けて「特大」(24.0) を選択し、メモも入力しておく
+    await tester.enterText(find.byType(TextField), '保存されないメモ');
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.format_size));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.widgetWithText(
+        CheckedPopupMenuItem<MemoFontSize>,
+        MemoFontSize.extraLarge.label,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    textField = tester.widget<TextField>(find.byType(TextField));
+    expect(textField.style?.fontSize, MemoFontSize.extraLarge.fontSize);
+    expect(
+      textField.decoration?.hintStyle?.fontSize,
+      MemoFontSize.extraLarge.fontSize,
+    );
+
+    // アプリ再起動相当: 新しい SettingsService を初期化し、新しい TempMemoApp を構築
+    final purchaseService2 = StubPurchaseService();
+    final settingsService2 = SharedPreferencesSettingsService();
+    addTearDown(purchaseService2.dispose);
+    addTearDown(settingsService2.dispose);
+    await settingsService2.initialize();
+
+    await tester.pumpWidget(
+      TempMemoApp(
+        key: const ValueKey<String>('restarted_app'),
+        purchaseService: purchaseService2,
+        settingsService: settingsService2,
+        adsInitialization: Future<bool>.value(false),
+      ),
+    );
+    await tester.pump();
+
+    // 文字サイズ設定は「特大」(24.0) が保持され、メモ本文は空であること
+    textField = tester.widget<TextField>(find.byType(TextField));
+    expect(textField.style?.fontSize, MemoFontSize.extraLarge.fontSize);
+    expect(textField.controller?.text, isEmpty);
+
+    // 「標準」(16.0) に戻せることも確認
+    await tester.tap(find.byIcon(Icons.format_size));
+    await tester.pumpAndSettle();
+    final extraLargeItem = tester.widget<CheckedPopupMenuItem<MemoFontSize>>(
+      find.ancestor(
+        of: find.text(MemoFontSize.extraLarge.label),
+        matching: find.byType(CheckedPopupMenuItem<MemoFontSize>),
+      ),
+    );
+    expect(extraLargeItem.checked, isTrue);
+
+    await tester.tap(
+      find.widgetWithText(
+        CheckedPopupMenuItem<MemoFontSize>,
+        MemoFontSize.standard.label,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    textField = tester.widget<TextField>(find.byType(TextField));
+    expect(textField.style?.fontSize, MemoFontSize.standard.fontSize);
+  });
+
   testWidgets('Remove ads bottom sheet handles narrow height without overflow',
       (WidgetTester tester) async {
     final purchaseService = StubPurchaseService();
+    final settingsService = InMemorySettingsService();
     addTearDown(purchaseService.dispose);
+    addTearDown(settingsService.dispose);
 
     tester.view.physicalSize = const Size(260, 280);
     tester.view.devicePixelRatio = 1.0;
@@ -191,6 +369,7 @@ void main() {
     await tester.pumpWidget(
       TempMemoApp(
         purchaseService: purchaseService,
+        settingsService: settingsService,
         adsInitialization: Future<bool>.value(false),
       ),
     );
@@ -209,12 +388,15 @@ void main() {
       'Dismisses keyboard via tap outside and keyboard-hide button when keyboard is visible',
       (WidgetTester tester) async {
     final purchaseService = StubPurchaseService();
+    final settingsService = InMemorySettingsService();
     addTearDown(purchaseService.dispose);
+    addTearDown(settingsService.dispose);
     addTearDown(tester.view.resetViewInsets);
 
     await tester.pumpWidget(
       TempMemoApp(
         purchaseService: purchaseService,
+        settingsService: settingsService,
         adsInitialization: Future<bool>.value(false),
       ),
     );

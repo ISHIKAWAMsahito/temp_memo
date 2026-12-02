@@ -8,6 +8,7 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'constants/app_constants.dart';
 import 'screens/memo_screen.dart';
 import 'services/purchase_service.dart';
+import 'services/settings_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -22,17 +23,20 @@ Future<void> main() async {
     return true;
   };
 
-  // 課金サービス生成（コンストラクタではネイティブチャネルを叩かない設計）
+  // 課金・設定サービス生成（コンストラクタではネイティブチャネルを叩かない設計）
   final purchaseService = PurchaseService.create();
+  final settingsService = SettingsService.create();
 
-  // AdMob初期化・課金初期化は runApp() をブロックさせずに非同期実行する
+  // AdMob初期化・課金初期化・設定読み込みは runApp() をブロックさせずに非同期実行する
   // （Play自動テスト・未ログイン端末・独自OSでの起動時ANR/タイムアウト防止）
   final adsInitialization = _initializeMobileAdsSafely();
   unawaited(purchaseService.initialize());
+  unawaited(settingsService.initialize());
 
   runApp(
     TempMemoApp(
       purchaseService: purchaseService,
+      settingsService: settingsService,
       adsInitialization: adsInitialization,
     ),
   );
@@ -52,10 +56,12 @@ class TempMemoApp extends StatelessWidget {
   const TempMemoApp({
     super.key,
     required this.purchaseService,
+    required this.settingsService,
     this.adsInitialization,
   });
 
   final PurchaseService purchaseService;
+  final SettingsService settingsService;
 
   /// AdMob SDK の初期化完了を通知する Future。
   /// テスト環境など未指定時は広告ロードを行わない。
@@ -88,6 +94,7 @@ class TempMemoApp extends StatelessWidget {
       ),
       home: MemoScreen(
         purchaseService: purchaseService,
+        settingsService: settingsService,
         adsInitialization: adsInitialization,
       ),
     );
